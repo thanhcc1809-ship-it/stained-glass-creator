@@ -73,6 +73,7 @@ export function audit(b: Blueprint, heightMm: number, lineMm: number) {
     }
     if (r.some((v, i) => r.some((w, j) => j > i + 1 && crosses(v, r[(i + 1) % n], w, r[(j + 1) % n])))) { cross++; add('FAIL', `${p.id}: boundary crosses itself.`); }
   }
+  dcel(b).errors.forEach(e => add('FAIL', e));
   const thin = b.pieces.length < MIN_PIECES;
   if (thin) add('FAIL', `Only ${b.pieces.length} glass piece(s). A pattern needs at least ${MIN_PIECES}.`);
   const ids = Object.keys(b.edges), lines = ids.map(id => sample(points(b, id)));
@@ -139,3 +140,29 @@ export function flower(n = 8): Blueprint {
   return b;
 }
 export const DEMO: Blueprint = flower(8);
+
+// Doubly connected edge list built from the pieces; used to verify topology.
+export interface HalfEdge { origin: string; edge: string; face: string; twin?: HalfEdge; next?: HalfEdge; prev?: HalfEdge }
+export function dcel(b: Blueprint) {
+  const halves: HalfEdge[] = [], errors: string[] = [], seen = new Map<string, HalfEdge>();
+  for (const p of b.pieces) {
+    const poly = ring(b, p.edges); if (!poly) continue;
+    let walk: { from: string; to: string; edge: string }[] = [];
+    for (const first of [b.edges[p.edges[0]].a, b.edges[p.edges[0]].b]) {
+      let at = first; walk = [];
+      for (const id of p.edges) { const e = b.edges[id]; if (e.a !== at && e.b !== at) break; const to = e.a === at ? e.b : e.a; walk.push({ from: at, to, edge: id }); at = to; }
+      if (walk.length === p.edges.length && at === first) break;
+    }
+    const signed = poly.reduce((s, v, i) => { const w = poly[(i + 1) % poly.length]; return s + v[0] * w[1] - w[0] * v[1]; }, 0);
+    if (signed < 0) walk = walk.reverse().map(w => ({ from: w.to, to: w.from, edge: w.edge }));
+    const face = walk.map(w => ({ origin: w.from, edge: w.edge, face: p.id } as HalfEdge));
+    face.forEach((h, i) => {
+      h.next = face[(i + 1) % face.length]; h.prev = face[(i - 1 + face.length) % face.length];
+      const key = h.edge + ':' + h.origin;
+      if (seen.has(key)) errors.push(`${p.id} overlaps ${seen.get(key)!.face} along one seam.`);
+      seen.set(key, h); halves.push(h);
+    });
+  }
+  for (const h of halves) { const e = b.edges[h.edge]; h.twin = seen.get(h.edge + ':' + (h.origin === e.a ? e.b : e.a)); }
+  return { halves, errors };
+}

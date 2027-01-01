@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { jsPDF } from 'jspdf';
 import { svg2pdf } from 'svg2pdf.js';
 import { Download, Lightbulb, Save } from 'lucide-react';
-import { audit, Blueprint, DEMO, flower, difficulty, isBlueprint, layout, bounds, toSvg, weighted } from './geometry';
+import { audit, Blueprint, DEMO, difficulty, layout, bounds, toSvg, weighted } from './geometry';
+import { build, isPlan, Plan } from './grammar';
 import './style.css';
 
 const TOPICS = ['Surprise me', 'Botanical & flowers', 'Birds & wildlife', 'Insects & butterflies', 'Marine life', 'Fruits & nature', 'Celestial & geometric', 'Fantasy creatures', 'Seasonal & holidays', 'Home & decorative objects', 'Spiritual & symbolic', 'Minimalist figures', 'Original mixes'];
@@ -53,19 +54,12 @@ function App() {
     if (!r.report) throw Error('The AI returned no report. Try again.');
     patch({ idea, title: String(idea.name), report: r.report, ...(same ? {} : { blueprint: undefined, review: undefined }) }); if (!same) setChange(''); setView('studio');
   });
-  // The last valid blueprint is replaced only by a structurally valid one.
-  const blueprint = (request: string) => run('Drawing the blueprint', async () => {
-    const input = { idea: p.idea, report: p.report, request, previous: p.blueprint };
-    let b = await call('blueprint', input);
-    const problems = isBlueprint(b) ? audit(b, p.height, p.line).issues.filter(i => i.level === 'FAIL').map(i => i.text) : ['Output did not match the schema.'];
-    if (problems.length) {
-      const again = await call('blueprint', { ...input, previous: b, request: 'Fix these errors: ' + problems.slice(0, 12).join(' ') });
-      if (isBlueprint(again)) b = again;
-    }
-    if (!isBlueprint(b)) throw Error('Invalid blueprint. Your last valid pattern is unchanged.');
-    const left = audit(b, p.height, p.line).issues.filter(i => i.level === 'FAIL');
-    if (left.length) throw Error(`The AI drawing was rejected: ${left.slice(0, 3).map(i => i.text).join(' ')} Your previous pattern is unchanged.`);
-    patch({ blueprint: b, review: undefined });
+  // The AI only picks a grammar and its settings; the geometry comes from code.
+  const draw = (plan: Plan) => patch({ blueprint: build(plan), review: undefined });
+  const blueprint = (request: string) => run('Planning the pattern', async () => {
+    const r = await call('plan', { idea: p.idea, report: p.report, request });
+    if (!isPlan(r)) throw Error('This subject has no drawing grammar yet (only lotus, fish and dragonfly). Nothing was changed.');
+    draw(r);
   });
   const review = () => run('Reviewing', async () => {
     const r = await call('evaluate', { idea: p.idea, blueprint: p.blueprint });
@@ -161,10 +155,9 @@ function App() {
             <button className="ghost" disabled={!connected} onClick={() => design(p.idea)}>Revise direction</button>
             <h2 id="s2">Blueprint</h2>
             <button disabled={!connected} onClick={() => blueprint(change)}>{b ? 'Refine blueprint' : 'Approve and create blueprint'}</button>
-            <p className="hint">Or use a ready-made flower layout. It does not draw your concept.</p>
-            <div className="row">{[6, 8, 10].map(n => <button key={n} className="ghost" onClick={() => patch({ blueprint: flower(n), review: undefined })}>{n}-petal flower ({2 * n + 1} pieces)</button>)}</div>
-            {b && <div className="row">{['Simplify and reduce glass pieces', 'Refine curves', 'Improve beginner suitability', 'Improve symmetry', 'New composition, same concept'].map(t => <button key={t} className="ghost" disabled={!connected} onClick={() => blueprint(t)}>{t}</button>)}</div>}
           </> : <p className="hint">{b ? 'This project has no design report.' : <button onClick={() => setView('ideas')}>Pick an idea first</button>}</p>}
+          <p className="hint">Draw without AI (does not read your concept):</p>
+          <div className="row">{(['lotus', 'fish', 'dragonfly'] as const).flatMap(g => [2, 3].map(n => <button key={g + n} className="ghost" onClick={() => draw({ grammar: g, layers: n, stretch: 1 })}>{g} {n === 2 ? 'simple' : 'detailed'}</button>))}</div>
         </aside>
         <div className="canvas" id="s4">
           <div className="row"><button className="ghost" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(.5, z - .25))}>−</button><button className="ghost" onClick={() => setZoom(1)}>Fit {Math.round(zoom * 100)}%</button><button className="ghost" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(4, z + .25))}>+</button></div>

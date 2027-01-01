@@ -1,19 +1,17 @@
 const CF = 'https://api.cloudflare.com/client/v4';
 // In order of preference. Check Cloudflare's catalog when one is retired.
 const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
-const TOKENS: Record<string, number> = { test: 32, brainstorm: 3000, design: 2000, blueprint: 7000, evaluate: 1200 };
+const TOKENS: Record<string, number> = { test: 32, brainstorm: 3000, design: 2000, plan: 200, evaluate: 1200 };
 const BUDGET_MS = 50000; // stays under the 60 s streaming limit so we can still answer
 const FIRST_TRY_MS = 30000; // a slow model must leave time for the next one
 const hits = new Map<string, number[]>();
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
-const GEO = `Coordinates lie in viewBox 0 0 800 1100. Return {"name":string,"difficulty":string,"nodes":{"n1":[x,y]},"edges":{"e1":{"a":"n1","b":"n2","c":[]}},"pieces":[{"id":"P01","role":string,"edges":["e1","e2","e3"]}],"decor":[[[x,y],[x,y]]],"loops":["n1"],"notes":[string]}.
-"c" holds 0 (line), 1 (quadratic) or 2 (cubic) control points ordered from a to b. Each piece lists its edges in order around a closed boundary. Neighbouring pieces MUST reuse the same edge id. Edges never cross; split edges at every junction by adding a node. Pieces tile the silhouette with no gaps or overlaps. "decor" items are 2-4 points and are not cut lines. "loops" are 1-2 node ids at the top of the outline. Beginners: 8-20 large pieces, gentle curves, no points under 30 degrees, no necks.`;
 const ROLES: Record<string, string> = {
   test: 'Return {"ok":true}.',
   brainstorm: 'You are a creative stained glass concept designer. Propose 6 original, varied, buildable concepts. No copyrighted characters or existing commercial patterns. Keep every value under 20 words. Return {"ideas":[{"name","subject","story","identity","silhouette","palette","construction","difficulty","pieces","appeal","originality"}]} with string values.',
   design: 'You are a professional stained glass pattern designer who thinks about cutting, grinding, foiling and soldering. Return {"report":{"concept","visualDirection","silhouette","pieceArchitecture","complexity","beginnerAccess","manufacturingConcerns","originality","improvements","finalDirection"}} with string values. Originality is an assessment, not legal advice.',
-  blueprint: 'You are a stained glass production engineer. Draw only the subject of the approved idea and never add other subjects. A single outline is not a pattern: return at least 8 closed pieces. ' + GEO,
+  plan: 'Choose the drawing grammar for the approved idea. Return {"grammar":"lotus"|"fish"|"dragonfly"|"unsupported","layers":2|3,"stretch":0.85-1}. layers 2 is simpler. stretch below 1 makes the shape narrower. If the main subject is not a lotus, a fish or a dragonfly, grammar MUST be "unsupported". Never substitute another subject.',
   evaluate: 'You are a strict stained glass quality reviewer. You see geometry, not a picture. Return {"aesthetic":0-100,"originality":0-100,"recommendations":[string]}, naming piece ids.'
 };
 
