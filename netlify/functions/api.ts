@@ -2,7 +2,8 @@ const CF = 'https://api.cloudflare.com/client/v4';
 // In order of preference. Check Cloudflare's catalog when one is retired.
 const MODELS = ['@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
 const TOKENS: Record<string, number> = { test: 32, brainstorm: 3000, design: 2000, blueprint: 7000, evaluate: 1200 };
-const BUDGET_MS = 50000; // stays under Netlify's 60 s limit so we can still answer
+const BUDGET_MS = 50000; // stays under the 60 s streaming limit so we can still answer
+const FIRST_TRY_MS = 30000; // a slow model must leave time for the next one
 const hits = new Map<string, number[]>();
 const reply = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -10,7 +11,7 @@ const GEO = `Coordinates lie in viewBox 0 0 800 1100. Return {"name":string,"dif
 "c" holds 0 (line), 1 (quadratic) or 2 (cubic) control points ordered from a to b. Each piece lists its edges in order around a closed boundary. Neighbouring pieces MUST reuse the same edge id. Edges never cross; split edges at every junction by adding a node. Pieces tile the silhouette with no gaps or overlaps. "decor" items are 2-4 points and are not cut lines. "loops" are 1-2 node ids at the top of the outline. Beginners: 8-20 large pieces, gentle curves, no points under 30 degrees, no necks.`;
 const ROLES: Record<string, string> = {
   test: 'Return {"ok":true}.',
-  brainstorm: 'You are a creative stained glass concept designer. Propose 6 original, varied, buildable concepts. No copyrighted characters or existing commercial patterns. Return {"ideas":[{"name","subject","story","identity","silhouette","palette","construction","difficulty","pieces","appeal","originality"}]} with string values.',
+  brainstorm: 'You are a creative stained glass concept designer. Propose 6 original, varied, buildable concepts. No copyrighted characters or existing commercial patterns. Keep every value under 20 words. Return {"ideas":[{"name","subject","story","identity","silhouette","palette","construction","difficulty","pieces","appeal","originality"}]} with string values.',
   design: 'You are a professional stained glass pattern designer who thinks about cutting, grinding, foiling and soldering. Return {"report":{"concept","visualDirection","silhouette","pieceArchitecture","complexity","beginnerAccess","manufacturingConcerns","originality","improvements","finalDirection"}} with string values. Originality is an assessment, not legal advice.',
   blueprint: 'You are a stained glass production engineer. ' + GEO,
   evaluate: 'You are a strict stained glass quality reviewer. You see geometry, not a picture. Return {"aesthetic":0-100,"originality":0-100,"recommendations":[string]}, naming piece ids.'
@@ -30,12 +31,12 @@ function classify(status: number, j: any): Fail {
   return [502, 'AI_UNAVAILABLE', 'Cloudflare returned a server error.', true];
 }
 
-export default async (req: Request) => {
+async function handle(req: Request) {
   const correlationId = crypto.randomUUID(), start = Date.now();
   const log = (stage: string, extra: object = {}) => console.log(JSON.stringify({ correlationId, stage, ms: Date.now() - start, ...extra }));
   const fail = (stage: string, [status, errorCode, message]: Fail) => {
     log(stage, { status, errorCode });
-    return reply(status, { success: false, stage, errorCode, message, correlationId });
+    return reply(status, { success: false, status, stage, errorCode, message, correlationId });
   };
   if (req.method !== 'POST') return fail('REQUEST', [405, 'BAD_REQUEST', 'Use POST.']);
   const ip = req.headers.get('x-nf-client-connection-ip') ?? '?';
@@ -69,13 +70,22 @@ export default async (req: Request) => {
 
     stage = 'AI_INFERENCE';
     let last: Fail = [502, 'AI_UNAVAILABLE', 'No model answered.'];
-    for (const model of MODELS) {
+    for (const [i, model] of MODELS.entries()) {
       if (left() < 12000) break;
       log(stage, { model, event: 'start' });
-      const r = await fetch(`${CF}/accounts/${account}/ai/run/${model}`, { method: 'POST', headers, signal: AbortSignal.timeout(left()),
+      const limit = i === 0 ? Math.min(FIRST_TRY_MS, left()) : left();
+      let r: Response, j: any;
+      try {
+      r = await fetch(`${CF}/accounts/${account}/ai/run/${model}`, { method: 'POST', headers, signal: AbortSignal.timeout(limit),
         body: JSON.stringify({ max_tokens: TOKENS[action], ...(model.includes('llama') ? {} : { chat_template_kwargs: { enable_thinking: false } }),
           messages: [{ role: 'system', content: ROLES[action] + ' Reply with one JSON object only.' }, { role: 'user', content: input }] }) });
-      const j: any = await r.json().catch(() => null);
+      j = await r.json().catch(e => { if (e.name === 'TimeoutError') throw e; return null; });
+      } catch (e) {
+        if ((e as Error).name !== 'TimeoutError') throw e;
+        last = [504, 'REQUEST_TIMEOUT', 'The AI models were too slow. Try again.'];
+        log(stage, { model, event: 'timeout' });
+        continue;
+      }
       log(stage, { model, status: r.status, cfCode: j?.errors?.[0]?.code });
       if (!r.ok) { last = classify(r.status, j); if (last[3]) continue; break; }
       const out = j?.result?.response ?? j?.result?.choices?.[0]?.message?.content;
@@ -90,5 +100,26 @@ export default async (req: Request) => {
       ? [504, 'REQUEST_TIMEOUT', 'The AI request took too long.']
       : [502, 'AI_UNAVAILABLE', 'Could not reach Cloudflare.']);
   }
+}
+
+// Answer at once and send spaces while the model works. Spaces before JSON are still
+// valid JSON, and a streamed response is not cut off by a short gateway wait.
+export default async (req: Request) => {
+  const copy = new Request(req.url, { method: req.method, headers: req.headers, body: req.method === 'POST' ? await req.text() : undefined });
+  const enc = new TextEncoder();
+  let beat: ReturnType<typeof setInterval>, open = true;
+  const body = new ReadableStream({
+    async start(c) {
+      const send = (s: string) => { if (open) c.enqueue(enc.encode(s)); };
+      send(' ');
+      beat = setInterval(() => send(' '), 2000);
+      try { send(await (await handle(copy)).text()); }
+      catch { send(JSON.stringify({ success: false, status: 500, stage: 'FUNCTION', errorCode: 'AI_UNAVAILABLE', message: 'The server function crashed.' })); }
+      clearInterval(beat);
+      if (open) c.close();
+    },
+    cancel() { open = false; clearInterval(beat); }
+  });
+  return new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 };
 export const config = { path: '/api' };
