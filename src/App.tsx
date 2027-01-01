@@ -12,18 +12,30 @@ const fresh = (): Project => ({ id: crypto.randomUUID(), title: 'Untitled', heig
 const load = (): Project[] => { try { return JSON.parse(localStorage.getItem('glass') ?? '[]'); } catch { return []; } };
 
 function App() {
-  const [token, setToken] = useState(''), [connected, setConnected] = useState(false);
+  const [token, setToken] = useState(''), [ai, setAi] = useState('DISCONNECTED'), [diag, setDiag] = useState('');
+  const connected = !['DISCONNECTED', 'VALIDATING'].includes(ai);
   const [topic, setTopic] = useState(TOPICS[0]), [theme, setTheme] = useState(''), [ideas, setIdeas] = useState<any[]>([]);
   const [p, setP] = useState(fresh), [saved, setSaved] = useState(load);
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [change, setChange] = useState('');
   const patch = (v: Partial<Project>) => setP(o => ({ ...o, ...v }));
 
   async function call(action: string, data: unknown = {}) {
-    const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, action, data }), signal: AbortSignal.timeout(65000) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(j.error ?? 'The server timed out or failed. Try again.');
-    return j.result ?? j;
+    let r: Response;
+    try { r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, action, data }), signal: AbortSignal.timeout(58000) }); }
+    catch (e) { throw Object.assign(Error((e as Error).name === 'TimeoutError' ? 'No answer from the server after 58 seconds.' : 'Could not reach the server. Check your connection.'), { code: (e as Error).name === 'TimeoutError' ? 'REQUEST_TIMEOUT' : 'AI_UNAVAILABLE' }); }
+    const j = await r.json().catch(() => null);
+    if (r.ok && j) { if (action !== 'connect') setAi('AI_READY'); return j.result ?? j; }
+    const code: string = j?.errorCode ?? ([502, 504].includes(r.status) ? 'REQUEST_TIMEOUT' : 'AI_UNAVAILABLE');
+    setDiag(`HTTP ${r.status}, ${code}, ${j?.stage ?? 'platform'}, ID ${j?.correlationId ?? 'none'}`);
+    if (action !== 'connect') setAi(['QUOTA_EXHAUSTED', 'MODEL_UNAVAILABLE', 'PERMISSION_ERROR', 'REQUEST_TIMEOUT'].includes(code) ? code : 'AI_UNAVAILABLE');
+    throw Object.assign(Error(j?.message ?? `The server failed with HTTP ${r.status}.`), { code });
   }
+  const test = () => run('Testing AI', async () => { setAi('TESTING_INFERENCE'); await call('test'); setDiag(''); });
+  const connect = () => run('Connecting', async () => {
+    setAi('VALIDATING'); setDiag('');
+    try { await call('connect'); } catch (e) { setAi('DISCONNECTED'); throw e; }
+    setAi('TESTING_INFERENCE'); await call('test');
+  });
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label); setError('');
     try { await fn(); } catch (e) { setError((e as Error).message); }
@@ -79,11 +91,11 @@ function App() {
 
   return <main>
     <header><h1>Stained Glass Pattern Creator</h1>
-      {connected ? <p>Connected <button onClick={() => { setToken(''); setConnected(false); }}>Disconnect</button></p>
+      {connected ? <p>{ai === 'AI_READY' ? 'AI ready' : ai === 'TESTING_INFERENCE' ? 'Token verified. Testing AI' : 'Token verified. AI problem: ' + ai.toLowerCase().replace(/_/g, ' ')} <button disabled={!!busy} onClick={test}>Test AI</button> <button onClick={() => { setToken(''); setAi('DISCONNECTED'); setDiag(''); }}>Disconnect</button></p>
         : <p><input type="password" autoComplete="off" aria-label="Cloudflare API Token" placeholder="Cloudflare API Token" value={token} onChange={e => setToken(e.target.value.trim())} />
-          <button onClick={() => run('Connecting', async () => { await call('connect'); setConnected(true); })}>Connect</button></p>}
+          <button disabled={!!busy} onClick={connect}>Connect</button></p>}
     </header>
-    {busy && <p role="status">{busy}…</p>}{error && <p role="alert">{error}</p>}
+    {busy && <p role="status">{busy}…</p>}{error && <p role="alert">{error}</p>}{diag && <details><summary>Connection diagnostics</summary>{diag}</details>}
     <fieldset disabled={!!busy}>
       <section><h2>1. Idea</h2>
         <select value={topic} onChange={e => setTopic(e.target.value)}>{TOPICS.map(t => <option key={t}>{t}</option>)}</select>
