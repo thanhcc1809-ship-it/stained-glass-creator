@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { jsPDF } from 'jspdf';
 import { svg2pdf } from 'svg2pdf.js';
 import { Download, Lightbulb, Save } from 'lucide-react';
-import { audit, Blueprint, DEMO, difficulty, isBlueprint, layout, bounds, toSvg, weighted } from './geometry';
+import { audit, Blueprint, DEMO, flower, difficulty, isBlueprint, layout, bounds, toSvg, weighted } from './geometry';
 import './style.css';
 
 const TOPICS = ['Surprise me', 'Botanical & flowers', 'Birds & wildlife', 'Insects & butterflies', 'Marine life', 'Fruits & nature', 'Celestial & geometric', 'Fantasy creatures', 'Seasonal & holidays', 'Home & decorative objects', 'Spiritual & symbolic', 'Minimalist figures', 'Original mixes'];
@@ -48,9 +48,10 @@ function App() {
     setIdeas(r.ideas);
   });
   const design = (idea: any) => run('Designing', async () => {
-    const r = await call('design', { idea, revision: change, previous: p.report });
+    const same = idea === p.idea; // never carry another concept's work into this one
+    const r = await call('design', { idea, revision: same ? change : '', previous: same ? p.report : undefined });
     if (!r.report) throw Error('The AI returned no report. Try again.');
-    patch({ idea, title: String(idea.name), report: r.report }); setView('studio');
+    patch({ idea, title: String(idea.name), report: r.report, ...(same ? {} : { blueprint: undefined, review: undefined }) }); if (!same) setChange(''); setView('studio');
   });
   // The last valid blueprint is replaced only by a structurally valid one.
   const blueprint = (request: string) => run('Drawing the blueprint', async () => {
@@ -62,6 +63,8 @@ function App() {
       if (isBlueprint(again)) b = again;
     }
     if (!isBlueprint(b)) throw Error('Invalid blueprint. Your last valid pattern is unchanged.');
+    const left = audit(b, p.height, p.line).issues.filter(i => i.level === 'FAIL');
+    if (left.length) throw Error(`The AI drawing was rejected: ${left.slice(0, 3).map(i => i.text).join(' ')} Your previous pattern is unchanged.`);
     patch({ blueprint: b, review: undefined });
   });
   const review = () => run('Reviewing', async () => {
@@ -158,12 +161,14 @@ function App() {
             <button className="ghost" disabled={!connected} onClick={() => design(p.idea)}>Revise direction</button>
             <h2 id="s2">Blueprint</h2>
             <button disabled={!connected} onClick={() => blueprint(change)}>{b ? 'Refine blueprint' : 'Approve and create blueprint'}</button>
+            <p className="hint">Or use a ready-made flower layout. It does not draw your concept.</p>
+            <div className="row">{[6, 8, 10].map(n => <button key={n} className="ghost" onClick={() => patch({ blueprint: flower(n), review: undefined })}>{n}-petal flower ({2 * n + 1} pieces)</button>)}</div>
             {b && <div className="row">{['Simplify and reduce glass pieces', 'Refine curves', 'Improve beginner suitability', 'Improve symmetry', 'New composition, same concept'].map(t => <button key={t} className="ghost" disabled={!connected} onClick={() => blueprint(t)}>{t}</button>)}</div>}
           </> : <p className="hint">{b ? 'This project has no design report.' : <button onClick={() => setView('ideas')}>Pick an idea first</button>}</p>}
         </aside>
         <div className="canvas" id="s4">
           <div className="row"><button className="ghost" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(.5, z - .25))}>−</button><button className="ghost" onClick={() => setZoom(1)}>Fit {Math.round(zoom * 100)}%</button><button className="ghost" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(4, z + .25))}>+</button></div>
-          <div className="paper">{svg ? <div style={{ width: zoom * 100 + '%' }} dangerouslySetInnerHTML={{ __html: svg }} /> : <p className="hint">Your pattern appears here.</p>}</div>
+          <div className="paper">{svg ? <div style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }} dangerouslySetInnerHTML={{ __html: svg }} /> : <p className="hint">Your pattern appears here.</p>}</div>
         </div>
         <aside className="card"><h2 id="s3">Audit{a && <span className={'pill ' + a.status}>{a.status}</span>}</h2>
           {b && a ? <>

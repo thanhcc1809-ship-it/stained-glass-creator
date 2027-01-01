@@ -13,7 +13,7 @@ fieldset{border:0;padding:0;margin:0;min-width:0}.row{display:flex;flex-wrap:wra
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:12px}.thumb{height:150px}.thumb svg,.thumb{width:100%}.thumb svg{height:100%}
 .steps{display:flex;overflow-x:auto;gap:6px;list-style:none;padding:0}.steps button{white-space:nowrap}.steps .done button{border-color:var(--teal);color:var(--teal)}
 .studio{display:grid;grid-template-columns:260px minmax(0,1fr) 270px;gap:14px;align-items:start}aside{max-height:calc(100vh - 140px);overflow:auto}
-.paper{background:#fff;border:1px solid var(--line);height:70vh;overflow:auto;padding:10px}.paper svg{width:100%;height:auto;display:block}
+.paper{background:#fff;border:1px solid var(--line);height:70vh;overflow:auto;padding:10px}.paper svg{width:100%;height:100%;display:block}
 dt{font-weight:700;text-transform:capitalize}dd{margin:0 0 8px}ul{padding-left:18px}.hint{color:#6c6a66}
 .pill{margin-left:8px;font-size:12px}.ok,.PASS{color:var(--teal)}.WARNING{color:var(--copper)}.FAIL,[role=alert]{color:#a32a2a}.banner{background:var(--card);padding:10px;border-radius:6px}
 @media(max-width:1100px){.studio{grid-template-columns:minmax(0,1fr)}.canvas{order:-1}aside{max-height:none}}

@@ -13,7 +13,7 @@ const ROLES: Record<string, string> = {
   test: 'Return {"ok":true}.',
   brainstorm: 'You are a creative stained glass concept designer. Propose 6 original, varied, buildable concepts. No copyrighted characters or existing commercial patterns. Keep every value under 20 words. Return {"ideas":[{"name","subject","story","identity","silhouette","palette","construction","difficulty","pieces","appeal","originality"}]} with string values.',
   design: 'You are a professional stained glass pattern designer who thinks about cutting, grinding, foiling and soldering. Return {"report":{"concept","visualDirection","silhouette","pieceArchitecture","complexity","beginnerAccess","manufacturingConcerns","originality","improvements","finalDirection"}} with string values. Originality is an assessment, not legal advice.',
-  blueprint: 'You are a stained glass production engineer. ' + GEO,
+  blueprint: 'You are a stained glass production engineer. Draw only the subject of the approved idea and never add other subjects. A single outline is not a pattern: return at least 8 closed pieces. ' + GEO,
   evaluate: 'You are a strict stained glass quality reviewer. You see geometry, not a picture. Return {"aesthetic":0-100,"originality":0-100,"recommendations":[string]}, naming piece ids.'
 };
 

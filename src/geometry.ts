@@ -51,6 +51,7 @@ export function layout(w: number, h: number, heightMm: number) {
 }
 export const difficulty = (n: number) => n <= 15 ? 'Beginner' : n <= 30 ? 'Beginner+' : n <= 60 ? 'Intermediate' : 'Intermediate+';
 
+export const MIN_PIECES = 8;
 export function audit(b: Blueprint, heightMm: number, lineMm: number) {
   const issues: Issue[] = [], add = (level: Issue['level'], text: string) => issues.push({ level, text });
   const box = bounds(b), { k } = layout(box.w, box.h, heightMm);
@@ -72,6 +73,8 @@ export function audit(b: Blueprint, heightMm: number, lineMm: number) {
     }
     if (r.some((v, i) => r.some((w, j) => j > i + 1 && crosses(v, r[(i + 1) % n], w, r[(j + 1) % n])))) { cross++; add('FAIL', `${p.id}: boundary crosses itself.`); }
   }
+  const thin = b.pieces.length < MIN_PIECES;
+  if (thin) add('FAIL', `Only ${b.pieces.length} glass piece(s). A pattern needs at least ${MIN_PIECES}.`);
   const ids = Object.keys(b.edges), lines = ids.map(id => sample(points(b, id)));
   ids.forEach((id, i) => {
     if (!use[id]) add('FAIL', `Line ${id} separates no glass piece.`);
@@ -101,7 +104,7 @@ export function audit(b: Blueprint, heightMm: number, lineMm: number) {
   const sorted = [...areas].sort((x, y) => x - y), med = sorted[sorted.length >> 1] || 1;
   const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
   return { issues, narrow, sharp, small, open, cross, status: fails ? 'FAIL' : warns ? 'WARNING' : 'PASS',
-    scores: { feasibility: clamp(100 - fails * 30 - warns * 7), distribution: clamp(40 + 120 * (sorted[0] || 0) / med), lines: clamp(100 - cross * 30 - sharp * 8), structure: clamp(edge && joined ? 100 - narrow * 10 : 30), print: lineMm >= 0.6 ? 100 : 60 } };
+    scores: thin ? { feasibility: 20, distribution: 0, lines: 0, structure: 0, print: 0 } : { feasibility: clamp(100 - fails * 30 - warns * 7), distribution: clamp(40 + 120 * (sorted[0] || 0) / med), lines: clamp(100 - cross * 30 - sharp * 8), structure: clamp(edge && joined ? 100 - narrow * 10 : 30), print: lineMm >= 0.6 ? 100 : 60 } };
 }
 export type Audit = ReturnType<typeof audit>;
 export function weighted(s: Audit['scores'], aesthetic: number, originality: number) {
@@ -113,8 +116,26 @@ export function toSvg(b: Blueprint, heightMm: number, lineMm: number) {
   const path = (p: Pt[]) => `<path d="M${p[0].join(' ')}${p.length === 2 ? 'L' : p.length === 3 ? 'Q' : 'C'}${p.slice(1).flat().join(' ')}"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="${box.x} ${box.y} ${box.w} ${box.h}"><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" fill="#fff"/><g fill="none" stroke="#000" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${Object.keys(b.edges).map(id => path(points(b, id))).join('')}${(b.loops ?? []).map(n => `<circle cx="${b.nodes[n][0]}" cy="${b.nodes[n][1] - 14}" r="14"/>`).join('')}<g stroke-width="${sw / 2}">${(b.decor ?? []).map(path).join('')}</g></g></svg>`;
 }
-export const DEMO: Blueprint = { name: 'DEMO: faceted diamond (hand-made, not AI)', difficulty: 'Beginner',
-  nodes: { t: [400, 100], r: [700, 550], b: [400, 1000], l: [100, 550], c: [400, 550] },
-  edges: { tr: { a: 't', b: 'r', c: [[620, 270]] }, rb: { a: 'r', b: 'b', c: [[620, 830]] }, bl: { a: 'b', b: 'l', c: [[180, 830]] }, lt: { a: 'l', b: 't', c: [[180, 270]] }, ct: { a: 'c', b: 't' }, cr: { a: 'c', b: 'r' }, cb: { a: 'c', b: 'b' }, cl: { a: 'c', b: 'l' } },
-  pieces: [['P01', 'tr', 'ct', 'cr'], ['P02', 'rb', 'cr', 'cb'], ['P03', 'bl', 'cb', 'cl'], ['P04', 'lt', 'cl', 'ct']].map(([id, o, x, y]) => ({ id, role: 'facet', edges: x === 'ct' ? [o, y, x] : o === 'rb' ? [o, y, x] : o === 'bl' ? [o, y, x] : [o, x, y] })),
-  loops: ['t'] };
+// Hand-written geometry: 1 centre, n petals and n outer pieces that share every edge.
+export function flower(n = 8): Blueprint {
+  const b: Blueprint = { name: `Flower medallion, ${n} petals (template)`, difficulty: difficulty(2 * n + 1), nodes: {}, edges: {}, pieces: [], loops: ['t0'] };
+  const step = 360 / n;
+  const at = (r: number, deg: number): Pt => { const t = (deg - 90) * Math.PI / 180; return [Math.round(400 + r * Math.cos(t)), Math.round(560 + r * Math.sin(t))]; };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, a = i * step, half = step / 2;
+    b.nodes['c' + i] = at(110, a - half); b.nodes['m' + i] = at(220, a - half); b.nodes['t' + i] = at(310, a);
+    b.edges['h' + i] = { a: 'c' + i, b: 'c' + j, c: [at(125, a)] };
+    b.edges['s' + i] = { a: 'c' + i, b: 'm' + i };
+    b.edges['l' + i] = { a: 'm' + i, b: 't' + i, c: [at(290, a - half * .6)] };
+    b.edges['r' + i] = { a: 't' + i, b: 'm' + j, c: [at(290, a + half * .6)] };
+    b.edges['o' + i] = { a: 't' + i, b: 't' + j, c: [at(440, a + half)] };
+  }
+  b.pieces.push({ id: 'P01', role: 'centre', edges: Array.from({ length: n }, (_, i) => 'h' + i) });
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    b.pieces.push({ id: 'P' + String(i + 2).padStart(2, '0'), role: 'petal', edges: ['h' + i, 's' + j, 'r' + i, 'l' + i, 's' + i] });
+    b.pieces.push({ id: 'P' + String(i + n + 2).padStart(2, '0'), role: 'outer', edges: ['r' + i, 'l' + j, 'o' + i] });
+  }
+  return b;
+}
+export const DEMO: Blueprint = flower(8);
